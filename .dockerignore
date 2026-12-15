@@ -1,0 +1,10 @@
+**
+!package.json
+!package-lock.json
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+!design-assets/
+!design-assets/leaderboard/
+!design-assets/leaderboard/*.glb

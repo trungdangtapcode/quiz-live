@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f4ed">
+  <title>Node Quiz · SE347</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Node Quiz, tham gia phòng"><span class="mark" aria-hidden="true">&gt;_</span> Node<span class="brand-muted">Quiz</span></a>
+      <span class="course">SE347 · UIT</span>
+    </div>
+  </header>
+  <main id="app" class="frame" aria-busy="true">
+    <div class="panel loading" role="status">Đang mở phòng quiz…</div>
+  </main>
+  <div id="announcement" class="sr-only" role="status"></div>
+
+  <template id="sign-in">
+    <div class="welcome">
+      <section class="welcome-copy">
+        <p class="room-name">SE347 · Công nghệ Web và ứng dụng</p>
+        <h1 id="entry-title">Quiz trực tiếp<br>về Node.js</h1>
+        <p id="entry-intro">Cùng lớp dự đoán cách Node.js xử lý hai request đến gần như đồng thời.</p>
+        <div class="signal" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+      </section>
+      <section class="panel entry" aria-labelledby="form-title">
+        <h2 id="form-title">Tham gia phòng</h2>
+        <p id="form-help" class="muted">Biệt danh sẽ xuất hiện trên bảng xếp hạng và màn chiếu của lớp.</p>
+        <form id="entry-form">
+          <label id="entry-label" for="entry-value">Biệt danh</label>
+          <input id="entry-value" name="name" type="text" maxlength="24" required autocomplete="off" placeholder="Nhập biệt danh">
+          <button class="primary" type="submit" id="entry-button">Tham gia quiz</button>
+        </form>
+        <p id="entry-error" class="form-error" role="alert" hidden></p>
+      </section>
+    </div>
+  </template>
+
+  <template id="room">
+    <div class="page-heading">
+      <div><p class="room-name">Seminar Node.js</p><h1 id="room-title">Phòng quiz</h1></div>
+      <div id="connection" class="connection"><span id="connection-dot" class="status-dot"></span><span id="connection-label">Đang kết nối</span></div>
+    </div>
+    <p id="room-error" class="form-error" role="alert" hidden></p>
+    <div id="quiz-pane" class="room-grid">
+      <div class="stage-column">
+        <div id="participant" class="participant" hidden><span id="participant-name"></span><span id="participant-score"></span></div>
+        <section id="stage" class="panel stage" aria-label="Trạng thái quiz"></section>
+        <section id="leaderboard" class="panel scoreboard" aria-labelledby="leaderboard-title" hidden>
+          <h2 id="leaderboard-title">Bảng xếp hạng</h2>
+          <ol id="score-list" class="score-list"></ol>
+        </section>
+      </div>
+    </div>
+  </template>
+</body>
+</html>

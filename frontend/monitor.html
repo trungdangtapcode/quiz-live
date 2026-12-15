@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/screen.css">
+  <link rel="stylesheet" href="/monitor.css">
+  <script type="module" src="/monitor.js"></script>
+  <title>Phân tích Node.js · Node Quiz</title>
+</head>
+<body>
+<main class="monitor-shell">
+  <header class="topbar">
+    <a class="brand" href="/host"><span aria-hidden="true">&gt;_</span>Node Quiz</a>
+    <span class="course">SE347 · UIT</span>
+    <nav class="monitor-nav" aria-label="Màn trình chiếu">
+      <a href="/screen">Đội hình bay</a>
+      <a href="/monitor" aria-current="page">Phân tích Node.js</a>
+    </nav>
+  </header>
+  <section id="login" class="monitor-login" hidden>
+    <h1>Phân tích Node.js</h1>
+    <p>Nhập PIN điều khiển để xem trạng thái server và lịch sử benchmark.</p>
+    <form id="login-form">
+      <label for="pin">PIN điều khiển</label>
+      <input id="pin" type="password" inputmode="numeric" required autocomplete="current-password">
+      <button type="submit">Mở phân tích</button>
+    </form>
+    <p id="login-error" role="alert" hidden></p>
+  </section>
+  <div id="dashboard" hidden>
+    <section class="monitor-head" aria-labelledby="main-title">
+      <div>
+        <p class="phase">SE347 · Runtime Node.js</p>
+        <h1 id="main-title">Vì sao request nhẹ phải chờ?</h1>
+        <p id="monitor-status" class="muted" role="status">Đang lấy số liệu…</p>
+      </div>
+      <button id="run" class="run" type="button">Đo I/O, main thread và worker</button>
+    </section>
+    <div class="monitor-tabs" aria-label="Chọn thời điểm xem">
+      <button id="live" aria-pressed="true" type="button">Trực tiếp</button>
+      <button id="replay" aria-pressed="false" type="button">Xem lại runtime</button>
+      <button id="runs-tab" aria-pressed="false" type="button">Các lượt thí nghiệm</button>
+    </div>
+    <section id="runtime" aria-label="Trạng thái máy chủ quiz">
+      <div class="runtime-toolbar">
+        <h2>Máy chủ quiz</h2>
+        <span id="sample-time" class="muted"></span>
+      </div>
+      <div id="scrubber" class="scrubber" hidden>
+        <label for="cursor">Chọn thời điểm đã ghi</label>
+        <input id="cursor" type="range" min="0" max="0" value="0">
+      </div>
+      <div class="metrics-grid" id="runtime-metrics"></div>
+      <div class="runtime-grid">
+        <section class="monitor-panel chart-panel" aria-labelledby="chart-title">
+          <div class="panel-head"><h3 id="chart-title">Độ trễ theo thời gian</h3><span id="chart-window" class="muted"></span></div>
+          <canvas id="history" role="img" aria-label="Biểu đồ event-loop delay tối đa và HTTP p99 qua thời gian"></canvas>
+          <p class="legend"><span class="lag-key">Event-loop delay tối đa</span><span class="http-key">HTTP p99</span></p>
+        </section>
+        <section class="monitor-panel threads-panel" aria-labelledby="thread-title">
+          <h3 id="thread-title">Luồng và tài nguyên</h3>
+          <dl id="thread-status"></dl>
+          <p class="muted">Tài nguyên Node đang giữ event loop hoạt động.</p>
+          <div id="resources" class="resources"></div>
+        </section>
+      </div>
+    </section>
+    <section id="experiments" class="monitor-panel experiment" aria-labelledby="experiment-title" hidden>
+      <header class="panel-head experiment-head">
+        <div><p class="phase">Thí nghiệm cô lập</p><h2 id="experiment-title">Cùng một request nhẹ, ba kịch bản</h2></div>
+        <label>Lượt đã ghi <select id="run-picker" aria-label="Lượt đã ghi"></select></label>
+      </header>
+      <p id="experiment-empty" class="muted">Chạy phép đo để tạo bản ghi đầu tiên. Bạn cũng có thể chạy Demo từ trang điều khiển.</p>
+      <div id="experiment-result" hidden>
+        <div id="cases" class="case-grid"></div>
+        <p id="experiment-note" class="experiment-note muted"></p>
+        <section class="timeline" aria-labelledby="timeline-title">
+          <div class="panel-head"><h3 id="timeline-title">Timeline của lượt đo</h3><span id="timeline-end" class="muted"></span></div>
+          <div id="time-rows"></div>
+          <div id="timeline-key" class="legend"></div>
+        </section>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

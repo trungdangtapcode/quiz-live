@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071321">
+  <title>Màn chiếu trực tiếp · Node Quiz</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/screen.css">
+  <script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/addons/"}}</script>
+  <script type="module" src="/screen.js"></script>
+</head>
+<body>
+  <main class="projector">
+    <section class="arena" aria-label="Quỹ đạo Trái Đất">
+      <div id="field" class="field">
+        <canvas id="fleet" aria-hidden="true"></canvas>
+        <ul id="callsigns" class="callsigns" aria-label="Tên, điểm và hạng của người chơi"></ul>
+        <section class="brief" aria-labelledby="prompt">
+          <div class="round-meta">
+            <p id="phase" class="phase">Phòng chờ</p>
+            <span id="count" class="count">0 tàu</span>
+          </div>
+          <h1 id="prompt">Đội hình đang tập hợp</h1>
+          <ol id="distribution" class="screen-options" hidden aria-label="Phương án trả lời"></ol>
+        </section>
+        <div class="screen-tools">
+          <nav class="screen-actions" aria-label="Màn chiếu">
+            <span id="source" class="source" role="status">Đang kết nối</span>
+            <a href="/host">Điều khiển</a>
+            <a href="/monitor">Phân tích Node.js</a>
+            <button id="fullscreen" type="button">Toàn màn hình</button>
+          </nav>
+          <div id="metrics" class="metrics" aria-label="Trạng thái lượt chơi">
+            <div class="metric"><strong id="players">0</strong><span>tham gia</span></div>
+            <div class="metric" id="votes-metric" hidden><strong id="votes">0</strong><span>đã nộp</span></div>
+            <div class="metric metric-time" id="time-metric" hidden><strong id="time">20</strong><span>giây</span></div>
+          </div>
+          <aside id="orbit-leaders" class="orbit-leaders" hidden aria-labelledby="leaders-title">
+            <h2 id="leaders-title">Nhóm dẫn đầu</h2>
+            <ol id="leader-list"></ol>
+          </aside>
+        </div>
+        <span id="boost-key" class="boost-key" hidden>Vệt vàng · vừa trả lời đúng</span>
+        <p id="empty" class="empty">Chờ người chơi tham gia</p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

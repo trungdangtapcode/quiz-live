@@ -1,0 +1,16 @@
+services:
+  quiz:
+    build: .
+    init: true
+    restart: unless-stopped
+    environment:
+      HOST_PIN:
+      PUBLIC_URL:
+      MONITOR_FILE:
+    ports:
+      - "${QUIZ_BIND:-0.0.0.0}:${QUIZ_PORT:-3013}:3013"
+    volumes:
+      - quiz-data:/app/data
+
+volumes:
+  quiz-data:

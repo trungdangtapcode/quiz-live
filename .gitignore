@@ -1,0 +1,10 @@
+node_modules/
+data/
+
+.env
+.wrangler/
+
+.runtime/
+.env.*
+!.env.example
+*.log

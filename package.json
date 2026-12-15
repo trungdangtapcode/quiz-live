@@ -1,0 +1,16 @@
+{
+  "name": "se347-node-live-quiz",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "start": "node backend/server.mjs",
+    "test": "node --test tests/quiz.test.mjs"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "three": "0.187.0"
+  }
+}

@@ -1,0 +1,13 @@
+services:
+  tunnel:
+    profiles: [public]
+    image: cloudflare/cloudflared:2026.10.1
+    restart: unless-stopped
+    network_mode: service:quiz
+    depends_on:
+      quiz:
+        condition: service_healthy
+        restart: true
+    environment:
+      TUNNEL_TOKEN:
+    command: tunnel --no-autoupdate --protocol http2 --edge-ip-version 4 run

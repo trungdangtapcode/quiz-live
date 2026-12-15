@@ -1,0 +1,9 @@
+{
+  "name": "se347-quiz",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "quiz.vanver.app", "custom_domain": true }],
+  "vpc_services": [{ "binding": "QUIZ", "service_id": "01a27957-fb84-7ec3-a1e2-96e9c017071d" }]
+}
