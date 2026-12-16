@@ -5,6 +5,7 @@ import { networkInterfaces } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import QRCode from 'qrcode';
+import { answerPoints, roundSeconds } from '../frontend/scoring.js';
 import assets from './assets.mjs';
 import questions from './quiz/questions.mjs';
 import { createMonitor } from './monitor.mjs';
@@ -15,7 +16,7 @@ const port = Number(process.env.PORT ?? 3013);
 const pin = process.env.HOST_PIN || String(randomInt(1_000_000)).padStart(6, '0');
 const maxPlayers = 180;
 const maxVisibleRockets = 48;
-const roundSeconds = 20;
+
 const players = new Map();
 const hosts = new Set();
 const streams = new Map();
@@ -25,6 +26,7 @@ const headers = {
   'X-Content-Type-Options': 'nosniff',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
+let mode = 'async';
 let phase = 'lobby';
 let game = 0;
 let index = -1;
@@ -88,6 +90,10 @@ function rankings(limit = players.size) {
   });
 }
 
+function durationMs(i) {
+  return (questions[i]?.seconds ?? roundSeconds) * 1000;
+}
+
 function snapshot(includeFleet = false) {
   const scoreVisible = phase === 'reveal' || phase === 'finished';
   const activePlayers = new Set(Array.from(streams.values(), ({ playerId }) => playerId).filter(Boolean));
@@ -101,7 +107,14 @@ function snapshot(includeFleet = false) {
       counts[answer]++;
     }
   }
-  const ranked = scoreVisible || includeFleet ? rankings(includeFleet ? maxVisibleRockets : 10) : [];
+  const ranked = phase === 'finished' ? rankings() : scoreVisible || includeFleet ? rankings(includeFleet ? maxVisibleRockets : 10) : [];
+  if (includeFleet && phase === 'paced') {
+    const boosts = new Map(Array.from(players.values(), p => [p.number, p.boost]));
+    for (const entry of ranked) {
+      const boost = boosts.get(entry.id);
+      if (boost && Date.now() - boost.at < 3500) entry.boost = boost;
+    }
+  }
   const projectorReveal = includeFleet && phase === 'reveal' ? reveal : null;
   if (projectorReveal) {
     for (const entry of ranked) {
@@ -109,12 +122,12 @@ function snapshot(includeFleet = false) {
       if (boost) entry.boost = boost;
     }
   }
-  const leaderboard = scoreVisible ? ranked.slice(0, 10).map(({ name, points, rank }) => ({ name, points, rank })) : [];
+  const leaderboard = scoreVisible ? ranked.slice(0, phase === 'finished' ? players.size : 10).map(({ name, points, rank }) => ({ name, points, rank })) : [];
   const showQuestion = question && phase !== 'finished';
   return {
-    phase, game, index, questionCount: questions.length, roundSeconds,
-    now: Date.now(), deadline, playerCount: players.size, onlineCount: activePlayers.size, responses, leaderboard,
-    ...(includeFleet ? { fleet: ranked } : {}),
+    phase, mode, game, index, questionCount: questions.length, roundSeconds: durationMs(index) / 1000,
+    now: Date.now(), deadline, playerCount: players.size, onlineCount: activePlayers.size, responses: phase === 'paced' ? [...players.values()].filter(p => p.answers.size === questions.length).length : responses, leaderboard,
+    ...(includeFleet ? { fleet: ranked.slice(0, maxVisibleRockets) } : {}),
     ...(projectorReveal ? { revealAt: projectorReveal.at } : {}),
     question: showQuestion ? {
       id: `${game}:${index}`, prompt: question.prompt, options: question.options,
@@ -123,11 +136,47 @@ function snapshot(includeFleet = false) {
   };
 }
 
+function openPersonalQuestion(player, now) {
+  clearTimeout(player.timer);
+  if (!questions[player.cursor]) return;
+  player.openedAt = now;
+  player.earned = 0;
+  const i = player.cursor;
+  function expire() {
+    if (phase !== 'paced' || player.cursor !== i || player.answers.has(i)) return;
+    const left = now + durationMs(i) - Date.now();
+    if (left > 0) {
+      player.timer = setTimeout(expire, left);
+      return;
+    }
+    player.answers.set(i, null);
+    queuePublish();
+  }
+  player.timer = setTimeout(expire, Math.max(0, now + durationMs(i) - Date.now()));
+}
+
 function forPlayer(state, id) {
   const player = players.get(id);
+  if (player && state.phase === 'paced') {
+    const i = player.cursor;
+    const q = questions[i];
+    const selected = player.answers.get(i) ?? null;
+    const locked = player.answers.has(i);
+    return { ...state, index: i, roundSeconds: durationMs(i) / 1000, deadline: q && !locked ? player.openedAt + durationMs(i) : null,
+      me: { name: player.name, points: player.points, selected, correctCount: player.correctCount,
+        timedOut: locked && selected === null, earned: locked ? player.earned : null },
+      question: q ? { id: `${game}:${i}`, prompt: q.prompt, options: q.options,
+        ...(locked ? { correct: q.correct, explanation: q.explanation } : {}) } : null };
+  }
   return { ...state, me: player ? {
     name: player.name, points: player.points, selected: player.answers.get(index) ?? null,
+    earned: state.phase === 'reveal' && player.answers.has(index) ? player.earned : null,
   } : null };
+}
+
+function hostState(state) {
+  if (state.phase !== 'paced') return state;
+  return { ...state, progress: Array.from(players.values(), p => ({ name: p.name, answered: p.answers.size })) };
 }
 
 function sendState(response, state, playerId) {
@@ -142,9 +191,9 @@ function publish() {
   if (closing) return;
   const state = snapshot();
   let projector;
-  for (const [response, { playerId, screen }] of streams) {
+  for (const [response, { playerId, screen, dashboard }] of streams) {
     if (screen) projector ??= snapshot(true);
-    sendState(response, screen ? projector : state, playerId);
+    sendState(response, screen ? projector : dashboard ? hostState(state) : state, playerId);
   }
 }
 
@@ -159,7 +208,7 @@ function closeQuestion() {
   const correct = new Set();
   for (const player of players.values()) {
     if (player.answers.get(index) !== questions[index].correct) continue;
-    player.points += 100;
+    player.points += player.earned;
     correct.add(player.number);
   }
   const boosts = new Map();
@@ -175,13 +224,28 @@ function openQuestion(next) {
   reveal = undefined;
   index = next;
   phase = 'question';
-  deadline = Date.now() + roundSeconds * 1000;
-  timer = setTimeout(closeQuestion, roundSeconds * 1000);
+  deadline = Date.now() + durationMs(next);
+  timer = setTimeout(closeQuestion, durationMs(next));
   publish();
 }
 
-function action(name) {
-  if (name === 'start' && phase === 'lobby') return openQuestion(0);
+function action(name, expectedGame) {
+  if (phase === 'lobby' && ['async', 'sync'].includes(name)) {
+    mode = name;
+    return publish();
+  }
+  if (name === 'start' && phase === 'lobby') {
+    if (mode === 'sync') return openQuestion(0);
+    phase = 'paced';
+    const openedAt = Date.now();
+    for (const player of players.values()) openPersonalQuestion(player, openedAt);
+    return publish();
+  }
+  if (name === 'end' && phase === 'paced') {
+    for (const player of players.values()) clearTimeout(player.timer);
+    phase = 'finished';
+    return publish();
+  }
   if (name === 'reveal' && phase === 'question') return closeQuestion();
   if (name === 'next' && phase === 'reveal') {
     if (index + 1 < questions.length) return openQuestion(index + 1);
@@ -189,7 +253,8 @@ function action(name) {
     deadline = null;
     return publish();
   }
-  if (name === 'reset') {
+  if (name === 'reset' || name === 'clear-room') {
+    if (name === 'clear-room' && expectedGame !== game) fail(409, 'Phòng đã thay đổi. Hãy kiểm tra lại trước khi reset.');
     clearTimeout(timer);
     game++;
     index = -1;
@@ -197,8 +262,27 @@ function action(name) {
     deadline = null;
     reveal = undefined;
     for (const player of players.values()) {
+      clearTimeout(player.timer);
+      player.boost = null;
+      player.cursor = 0;
+      player.correctCount = 0;
+      player.earned = 0;
       player.points = 0;
       player.answers.clear();
+    }
+    if (name === 'clear-room') {
+      players.clear();
+      const departing = [];
+      for (const [response, stream] of streams) {
+        if (!stream.playerId) continue;
+        streams.delete(response);
+        departing.push(response);
+      }
+      const lobby = snapshot();
+      for (const response of departing) {
+        sendState(response, lobby);
+        response.end();
+      }
     }
     return publish();
   }
@@ -235,6 +319,10 @@ async function route(request, response) {
     response.writeHead(200, { ...headers, 'Content-Type': type, ...(policy ? { 'Content-Security-Policy': policy } : {}) });
     return response.end(body);
   }
+  const dashboard = isHost && url.searchParams.has('dashboard');
+  if (request.method === 'GET' && path === '/api/state' && dashboard) {
+    return json(response, 200, { ...hostState(snapshot()), isHost });
+  }
   if (request.method === 'GET' && path === '/api/state') {
     return json(response, 200, { ...forPlayer(snapshot(), playerId), isHost });
   }
@@ -246,18 +334,19 @@ async function route(request, response) {
     if (streams.size >= maxPlayers * 2 + 10) fail(503, 'Phòng đang có quá nhiều kết nối mở. Thử lại sau.');
     response.writeHead(200, { ...headers, 'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no' });
     response.write('retry: 1500\n\n');
-    const participantId = !screen && player ? playerId : null;
-    streams.set(response, { playerId: participantId, screen });
+    const participantId = !screen && !dashboard && player ? playerId : null;
+    streams.set(response, { playerId: participantId, screen, dashboard });
     response.once('close', () => {
       streams.delete(response);
       queuePublish();
     });
-    sendState(response, snapshot(screen), participantId);
+    sendState(response, dashboard && !screen ? hostState(snapshot()) : snapshot(screen), participantId);
     return queuePublish();
   }
   if (request.method === 'POST' && path === '/api/join') {
     const { name: suppliedName } = await readJson(request);
     if (player) return json(response, 200, forPlayer(snapshot(), playerId));
+    if (phase === 'finished') fail(409, 'Lượt chơi đã kết thúc. Hãy chờ lượt mới.');
     const name = typeof suppliedName === 'string' ? suppliedName.normalize('NFC').trim().replace(/\s+/g, ' ') : '';
     if (!name || [...name].length > 24 || /[\p{Cc}\p{Cf}]/u.test(name)) fail(400, 'Nhập biệt danh từ 1 đến 24 ký tự.');
     if ([...players.values()].some(entry => entry.name.toLocaleLowerCase('vi') === name.toLocaleLowerCase('vi'))) {
@@ -265,19 +354,43 @@ async function route(request, response) {
     }
     if (players.size >= maxPlayers) fail(409, 'Phòng đã đủ người.');
     const id = randomBytes(24).toString('hex');
-    players.set(id, { number: players.size + 1, name, points: 0, answers: new Map() });
+    players.set(id, { number: players.size + 1, name, cursor: 0, points: 0, correctCount: 0, earned: 0, openedAt: Date.now(), answers: new Map() });
+    if (phase === 'paced') openPersonalQuestion(players.get(id), Date.now());
     queuePublish();
     return json(response, 201, forPlayer(snapshot(), id), { 'Set-Cookie': makeCookie(request, 'quiz_player', id) });
   }
-  if (request.method === 'POST' && path === '/api/answer') {
+  if (request.method === 'POST' && (path === '/api/answer' || path === '/api/next')) {
     if (!player) fail(401, 'Hãy tham gia phòng trước.');
     const { questionId, option } = await readJson(request);
-    if (questionId !== `${game}:${index}`) fail(409, 'Câu hỏi đã thay đổi.');
-    if (player.answers.get(index) === option && player.answers.has(index)) return json(response, 200, { saved: true });
-    if (phase !== 'question' || Date.now() >= deadline) fail(409, 'Câu hỏi đã khóa.');
-    if (!Number.isInteger(option) || option < 0 || option >= questions[index].options.length) fail(400, 'Đáp án không hợp lệ.');
-    if (player.answers.has(index)) fail(409, 'Bạn đã chốt một đáp án.');
-    player.answers.set(index, option);
+    const paced = phase === 'paced';
+    const i = paced ? player.cursor : index;
+    const receivedAt = Date.now();
+    if ((!paced && (phase !== 'question' || receivedAt >= deadline)) || !questions[i] || questionId !== `${game}:${i}`) {
+      fail(409, 'Câu hỏi đã thay đổi hoặc đã khóa.');
+    }
+    if (path === '/api/next') {
+      if (!paced || !player.answers.has(i)) fail(409, 'Hãy trả lời câu hiện tại trước.');
+      player.cursor++;
+      openPersonalQuestion(player, receivedAt);
+    } else {
+      if (paced && receivedAt >= player.openedAt + durationMs(i)) fail(409, 'Đã hết giờ trả lời.');
+      if (!Number.isInteger(option) || option < 0 || option >= questions[i].options.length) fail(400, 'Đáp án không hợp lệ.');
+      if (player.answers.has(i)) {
+        if (player.answers.get(i) !== option) fail(409, 'Bạn đã chốt một đáp án.');
+      } else {
+        clearTimeout(player.timer);
+        player.answers.set(i, option);
+        const openedAt = paced ? player.openedAt : deadline - durationMs(i);
+        player.earned = answerPoints(option === questions[i].correct, receivedAt - openedAt, durationMs(i));
+        if (paced && player.earned) {
+          player.correctCount++;
+          const from = rankings().find(r => r.id === player.number).rank;
+          player.points += player.earned;
+          const to = rankings().find(r => r.id === player.number).rank;
+          player.boost = { from, to, at: Date.now(), question: i };
+        }
+      }
+    }
     queuePublish();
     return json(response, 200, { saved: true });
   }
@@ -289,7 +402,8 @@ async function route(request, response) {
     return json(response, 200, monitor.read(Number(url.searchParams.get('after')) || 0, Number(url.searchParams.get('runAfter')) || 0));
   }
   if (request.method === 'POST' && path === '/api/host/action') {
-    action((await readJson(request)).action);
+    const input = await readJson(request);
+    action(input.action, input.game);
     return json(response, 200, { ok: true });
   }
   if (request.method === 'POST' && path === '/api/host/demo') {
@@ -370,6 +484,7 @@ heartbeat.unref();
 function close() {
   if (closing) return;
   closing = true;
+  for (const player of players.values()) clearTimeout(player.timer);
   clearTimeout(timer);
   clearTimeout(broadcastTimer);
   for (const response of streams.keys()) response.end();

@@ -16,7 +16,7 @@ const files = [
   ['/monitor.css', new URL('monitor.css', frontend), css],
   ...['orbit', 'earth-day', 'earth-night', 'earth-cloud', 'milky-way']
     .map(name => [`/art/${name}.webp`, new URL(`assets/${name}.webp`, frontend), 'image/webp']),
-  ...['fleet-3d.js', 'fleet-world.js', 'fleet-ship.js', 'fleet-speed.js', 'race-boost.js'].map(file => [`/${file}`, new URL(file, frontend), script]),
+  ...['scoring.js', 'fleet-3d.js', 'fleet-world.js', 'fleet-ship.js', 'fleet-speed.js', 'race-boost.js'].map(file => [`/${file}`, new URL(file, frontend), script]),
   ...['three.module.js', 'three.core.js'].map(file => [`/three/build/${file}`, new URL(`build/${file}`, three), script]),
   ...['loaders/GLTFLoader.js', 'utils/BufferGeometryUtils.js', 'utils/SkeletonUtils.js']
     .map(file => [`/three/addons/${file}`, new URL(`examples/jsm/${file}`, three), script]),

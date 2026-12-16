@@ -32,8 +32,8 @@
   <div id="dashboard" hidden>
     <section class="monitor-head" aria-labelledby="main-title">
       <div>
-        <p class="phase">SE347 · Runtime Node.js</p>
-        <h1 id="main-title">Vì sao request nhẹ phải chờ?</h1>
+        <p class="phase">SE347 · UIT</p>
+        <h1 id="main-title">Hiệu năng Node.js</h1>
         <p id="monitor-status" class="muted" role="status">Đang lấy số liệu…</p>
       </div>
       <button id="run" class="run" type="button">Đo I/O, main thread và worker</button>
@@ -45,11 +45,28 @@
     </div>
     <section id="runtime" aria-label="Trạng thái máy chủ quiz">
       <div class="runtime-toolbar">
-        <h2>Máy chủ quiz</h2>
-        <span id="sample-time" class="muted"></span>
+        <div id="durations" role="group" aria-label="Khoảng thời gian hiển thị">
+          <button data-seconds="30">30 giây</button>
+          <button data-seconds="60">1 phút</button>
+          <button data-seconds="120">2 phút</button>
+          <button data-seconds="300">5 phút</button>
+          <button data-seconds="600">10 phút</button>
+          <button data-seconds="0">Tất cả</button>
+        </div>
+        <span id="sample-time"></span>
       </div>
+      <section class="navigator" aria-label="Lịch sử máy chủ">
+        <div class="range-title"><span id="window-label"></span><span id="retained"></span></div>
+        <div id="overview">
+          <canvas id="spark" aria-hidden="true"></canvas>
+          <div id="selection" tabindex="0" role="slider" aria-label="Di chuyển khoảng xem"></div>
+          <div id="left-grip" tabindex="0" role="slider" aria-label="Đầu khoảng xem"></div>
+          <div id="right-grip" tabindex="0" role="slider" aria-label="Cuối khoảng xem"></div>
+        </div>
+        <div class="range-times"><span id="oldest"></span><span>Kéo hai mép để thu phóng · Kéo giữa để di chuyển</span><span id="latest"></span></div>
+      </section>
       <div id="scrubber" class="scrubber" hidden>
-        <label for="cursor">Chọn thời điểm đã ghi</label>
+        <label for="cursor">Thời điểm trong khoảng xem</label>
         <input id="cursor" type="range" min="0" max="0" value="0">
       </div>
       <div class="metrics-grid" id="runtime-metrics"></div>

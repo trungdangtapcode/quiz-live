@@ -1,3 +1,4 @@
+import { answerPoints } from './scoring.js';
 import { advanceFleet, launchBoost } from './race-boost.js';
 
 const $ = id => document.getElementById(id);
@@ -62,13 +63,12 @@ function makeTag(player) {
 
 function syncFleet(state, ranksVisible) {
   const { fleet: players, game, index, revealAt, now } = state;
-  const digest = JSON.stringify([game, index, revealAt, ranksVisible, players]);
+  const digest = JSON.stringify([state.phase, game, index, revealAt, ranksVisible, players]);
   if (digest === signature) return;
   signature = digest;
   const previous = byId;
   const usedSlots = new Set(players.map(player => previous.get(player.id)?.flightSlot));
-  const boostStart = performance.now() - Math.max(0, now - revealAt);
-  const round = `${game}:${index}`;
+
   let nextSlot = 0;
   byId = new Map();
   formation = players.map((player, i) => {
@@ -82,15 +82,19 @@ function syncFleet(state, ranksVisible) {
       ship.burn = null;
       ship.orbitLead = 0;
     }
+    const boostStart = performance.now() - Math.max(0, now - (player.boost?.at ?? revealAt));
+    const round = `${game}:${player.boost?.question ?? index}`;
     if (player.boost && Number.isFinite(boostStart) && ship.burn?.round !== round) {
       ship.burn = launchBoost(round, boostStart, player.boost);
       ship.gain.textContent = ship.burn.gained ? `↑${ship.burn.gained}` : '';
     }
+    ship.order = i;
     ship.score = player.points;
     ship.rank.textContent = `#${player.rank}`;
     ship.rank.hidden = !ranksVisible;
     ship.points.textContent = `${player.points} đ`;
-    ship.node.classList.toggle('leader', ranksVisible && i === 0 && player.points > 0);
+    ship.node.dataset.rank = player.rank;
+    ship.node.classList.toggle('leader', ranksVisible && i === 0);
     ship.node.setAttribute('aria-label', ranksVisible
       ? `${player.name}, hạng ${player.rank}, ${player.points} điểm${player.boost?.from > player.rank ? `, lên ${player.boost.from - player.rank} hạng` : ''}` : player.name);
     byId.set(ship.id, ship);
@@ -99,15 +103,24 @@ function syncFleet(state, ranksVisible) {
   currentGame = game;
   for (const [id, ship] of previous) if (!byId.has(id)) ship.node.remove();
   $('orbit-leaders').hidden = !ranksVisible || !players.length;
-  $('leader-list').replaceChildren(...players.slice(0, 5).map(player => {
+  $('leader-list').replaceChildren(...(state.phase === 'finished' ? state.leaderboard ?? players : players.slice(0, 5)).map(player => {
     const item = document.createElement('li');
     const rank = document.createElement('span');
     const name = document.createElement('b');
     const score = document.createElement('span');
+    item.dataset.rank = player.rank;
     rank.textContent = `#${player.rank}`;
     name.textContent = player.name;
     score.textContent = player.points;
-    item.append(rank, name, score);
+    const gain = document.createElement('small');
+    const entry = players.find(p => p.name === player.name);
+    const from = entry?.boost?.from;
+    const age = now - (entry?.boost?.at ?? revealAt);
+    if (from > player.rank && age < 2500 && state.phase !== 'finished') {
+      gain.textContent = `↑${from - player.rank}`;
+      gain.style.animationDelay = `-${Math.max(0, age)}ms`;
+    }
+    item.append(rank, name, gain, score);
     return item;
   }));
   layout();
@@ -219,7 +232,7 @@ function render(time, repositionAll = false) {
   if (field.dataset.mode === '2d') drawFallback(time, moving);
   const occupied = [];
   const displayOrder = visual && formation.length
-    ? [...formation].sort((a, b) => Number(b === formation[0]) - Number(a === formation[0])
+    ? [...formation].sort((a, b) => Math.min(a.order, 3) - Math.min(b.order, 3)
       || (a.depth - 8 * a.thrust) - (b.depth - 8 * b.thrust)) : formation;
   for (const ship of displayOrder) {
     const x = visual ? ship.screenX : ship.targetX;
@@ -238,7 +251,6 @@ function render(time, repositionAll = false) {
       ship.node.style.transform = `translate3d(${labelX.toFixed(1)}px, ${labelY.toFixed(1)}px, 0) translateX(-50%)`;
     }
   }
-  $('boost-key').hidden = !moving || !formation.some(ship => ship.thrust > .06);
 }
 
 function requestFlight() {
@@ -251,7 +263,7 @@ function requestFlight() {
 }
 
 field.addEventListener('pointerdown', event => {
-  if (!visual || !event.isPrimary || event.button !== 0 || event.target.closest('a, button')) return;
+  if (!visual || !event.isPrimary || event.button !== 0 || event.target.closest('a, button, .orbit-leaders')) return;
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   field.setPointerCapture(drag.id);
   field.dataset.dragging = 'true';
@@ -270,7 +282,7 @@ field.addEventListener('lostpointercapture', event => {
   delete field.dataset.dragging;
 });
 field.addEventListener('wheel', event => {
-  if (!visual || event.ctrlKey || event.metaKey || !event.deltaY) return;
+  if (event.target.closest('.orbit-leaders') || !visual || event.ctrlKey || event.metaKey || !event.deltaY) return;
   event.preventDefault();
   const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
     : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? layoutHeight : 1;
@@ -296,16 +308,21 @@ function update(next) {
   clock = { started: performance.now(), server: next.now };
   text('players', next.playerCount);
   text('votes', next.responses);
+  $('metrics').hidden = next.phase === 'paced';
   $('votes-metric').hidden = next.phase !== 'question';
   $('time-metric').hidden = next.phase !== 'question';
-  const displaysRanks = next.phase === 'reveal' || next.phase === 'finished' || next.index > 0;
+  const displaysRanks = next.phase === 'paced' || next.phase === 'reveal' || next.phase === 'finished' || next.index > 0;
   const question = next.question;
   const title = next.phase === 'finished' ? 'Kết quả chung cuộc' : question?.prompt ?? 'Đội hình đang tập hợp';
   const phase = next.phase === 'finished' ? 'Kết thúc quiz' : question ? `Câu ${next.index + 1} / ${next.questionCount}` : 'Phòng chờ';
-  text('phase', phase);
-  text('prompt', title);
+  $('phase').hidden = next.phase === 'paced';
+  text('phase', next.phase === 'paced' ? '' : phase);
+  text('prompt', next.phase === 'paced' ? `${next.responses} / ${next.playerCount} đã hoàn thành` : title);
+  $('field').classList.toggle('results', next.phase === 'finished');
+  text('leaders-title', next.phase === 'finished' ? 'Bảng xếp hạng' : 'Dẫn đầu · Top 5');
   renderOptions(next);
   const more = next.playerCount - next.fleet.length;
+  $('count').hidden = next.phase === 'paced' && more <= 0;
   text('count', more > 0 ? `${next.fleet.length} tàu trên màn · +${more} ngoài khung` : `${next.fleet.length} tàu`);
   $('empty').hidden = next.fleet.length > 0;
   syncFleet(next, displaysRanks);
@@ -369,57 +386,60 @@ const sampleNames = [
 
 function startPreview() {
   connection('Dữ liệu mẫu · 40 tàu', true);
-  let round = 2;
-  let phase = 'question';
+  const questionCount = 5;
   let game = 0;
-  const question = { prompt: 'Một báo cáo nặng có làm request xem sản phẩm phải chờ?', options: ['Không bao giờ', 'Có, nếu chạy trên main thread', 'Chỉ khi mất mạng', 'Chỉ khi mở nhiều tab'] };
-  function rankPreview(completed) {
-    const fleet = sampleNames.map((name, id) => ({
-      id: id + 1,
-      name,
-      points: Array.from({ length: completed }, (_, q) => (id * (7 + q * 2) + 17 * q + game * 5) % 13 < 8 ? 100 : 0)
-        .reduce((total, points) => total + points, 0),
-    })).sort((a, b) => b.points - a.points || a.id - b.id);
-    let rank = 0;
-    fleet.forEach((rocket, i) => {
-      if (fleet[i - 1]?.points !== rocket.points) rank = i + 1;
-      rocket.rank = rank;
-    });
-    return fleet;
-  }
-  function next() {
-    const fleet = rankPreview(round + Number(phase !== 'question'));
-    const now = Date.now();
-    let revealed;
-    if (phase === 'reveal') {
-      const before = new Map(rankPreview(round).map(rocket => [rocket.id, rocket]));
-      for (const rocket of fleet) {
-        const prior = before.get(rocket.id);
-        if (rocket.points > prior.points) rocket.boost = { from: prior.rank, to: rocket.rank };
+
+  function run() {
+    const start = Date.now();
+    const fleet = sampleNames.map((name, i) => ({
+      id: i + 1, name, points: 0, rank: 1, answered: 0,
+      openedAt: start, pace: 1250 + Math.random() * 3400,
+      nextAt: start + 250 + Math.random() * 2800,
+    }));
+    function render(phase, now) {
+      update({
+        phase, mode: 'async', game, index: -1, questionCount, now,
+        deadline: null, question: null, playerCount: fleet.length, fleet,
+        responses: fleet.filter(p => p.answered === questionCount).length,
+        leaderboard: phase === 'finished' ? fleet : [],
+      });
+    }
+    function step() {
+      const now = Date.now();
+      const scored = [];
+      for (const player of fleet) {
+        if (player.boost && now - player.boost.at > 3500) delete player.boost;
+        if (player.answered === questionCount || now < player.nextAt) continue;
+        player.answered++;
+        player.nextAt = now + player.pace + Math.random() * 1100;
+        if (Math.random() < .66) {
+          player.points += answerPoints(true, now - player.openedAt);
+          scored.push(player);
+        }
+        player.openedAt = now;
       }
-      const correct = fleet.filter(rocket => rocket.boost).length;
-      const missed = fleet.length - correct;
-      const a = Math.floor(missed * .29);
-      const c = Math.ceil(missed * .49);
-      revealed = { ...question, correct: 1, counts: [a, correct, c, missed - a - c] };
+      fleet.sort((a, b) => b.points - a.points || a.name.localeCompare(b.name, 'vi'));
+      fleet.forEach((player, i) => {
+        const from = player.rank;
+        player.rank = fleet[i - 1]?.points === player.points ? fleet[i - 1].rank : i + 1;
+        if (scored.includes(player)) {
+          player.boost = { from, to: player.rank, at: now, question: player.answered - 1 };
+        }
+      });
+      render('paced', now);
+      const pending = fleet.filter(p => p.answered < questionCount);
+      if (pending.length) {
+        const nextAt = Math.min(...pending.map(p => p.nextAt));
+        setTimeout(step, Math.max(100, nextAt - now));
+      } else {
+        // Only this local preview simulates the host ending the session.
+        setTimeout(() => render('finished', Date.now()), 2400);
+        setTimeout(() => { game++; run(); }, 9400);
+      }
     }
-    update({ phase, game, index: round, questionCount: 5,
-      now, revealAt: phase === 'reveal' ? now : undefined, deadline: now + 6500, playerCount: 40, responses: phase === 'question' ? 24 : 40, fleet,
-      question: revealed ?? (phase === 'question' ? question : null) });
-    const pause = phase === 'question' ? 6500 : phase === 'reveal' ? 4500 : 7000;
-    if (phase === 'question') phase = 'reveal';
-    else if (phase === 'finished') {
-      round = 2;
-      game++;
-      phase = 'question';
-    } else if (round === 4) phase = 'finished';
-    else {
-      round++;
-      phase = 'question';
-    }
-    setTimeout(next, pause);
+    step();
   }
-  next();
+  run();
 }
 
 $('fullscreen').onclick = async () => {

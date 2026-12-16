@@ -231,3 +231,30 @@ body[data-host='true'] .share img { border-radius: 7px; }
   body[data-host='true'] .connection { margin-left: auto; }
   body[data-host='true'] .option { min-height: 59px; }
 }
+
+#mode { width: 100%; margin-top: 6px; }
+#mode-help { line-height: 1.45; margin: 10px 0 16px; }
+.advance { width: 100%; margin-top: 14px; }
+.pace-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,290px),1fr)); gap: 8px 20px; }
+.pace-row { background: var(--field); border-radius: 10px; display: grid; grid-template-columns: minmax(0,1fr) 32% 52px; align-items: center; gap: 10px; padding: 12px; }
+.pace-row b { overflow-wrap: anywhere; }
+.pace-row progress { width: 100%; accent-color: var(--forest); }
+.pace-row span { font-size: .84rem; text-align: right; color: var(--forest); }
+.stage.finished, body[data-host='true'] .stage.finished { min-height: 0; }
+.stage.finished h2 { font-size: 2rem; }
+.score-row { grid-template-columns: 50px 1fr auto; padding: 12px 8px; }
+.score-row[data-rank="1"], .score-row[data-rank="2"], .score-row[data-rank="3"] { background: var(--field); font-weight: bold; }
+.score-row[data-rank="1"] { border-left: 4px solid #edb638; }
+.score-row[data-rank="2"] { border-left: 4px solid #a6bace; }
+.score-row[data-rank="3"] { border-left: 4px solid #cf8555; }
+.score-row.mine { outline: 2px solid var(--forest); outline-offset: -2px; }
+.stage.finished h2 { overflow-wrap: anywhere; }
+.options:has(.correct) .option.selected:not(.correct) { background: #fff0ec; border-color: #cd745f; }
+.option.correct .option-letter { background: var(--forest); color: white; }
+.timer.expired { color: var(--error); background: var(--error-surface); }
+.question-title { white-space: pre-line; overflow-wrap: anywhere; }
+#clear-room { color: #ffb4aa; border-color: #974f4e; background: #351d25; margin-top: 10px; }
+#clear-room:hover:not(:disabled) { background: #552931; }
+button.option.selected:not(:disabled) { background: #e1f3df; box-shadow: inset 0 0 0 1px var(--forest); }
+button.option.selected:not(:disabled) .option-letter { background: var(--forest); color: white; }
+#submit-answer:disabled { background: #e0e6e2; color: #4d6154; opacity: 1; cursor: not-allowed; }

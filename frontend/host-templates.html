@@ -11,8 +11,15 @@
         <h2 id="controls-title">Điều khiển lượt chơi</h2>
         <p id="host-count" class="count"></p>
         <p id="host-status" class="muted"></p>
+        <label for="mode">Chế độ chơi</label>
+        <select id="mode">
+          <option value="async">Cá nhân</option>
+          <option value="sync">Đồng bộ cả lớp</option>
+        </select>
+        <p id="mode-help" class="muted"></p>
         <button id="host-action" class="primary" type="button">Bắt đầu</button>
-        <button id="host-reset" class="text-button" type="button" hidden>Đặt lại lượt chơi</button>
+        <button id="host-reset" class="text-button" type="button" hidden>Chơi lại · Giữ người chơi</button>
+        <button id="clear-room" class="text-button" type="button">Reset phòng · Xóa người chơi</button>
         <nav id="host-links" class="host-links" aria-label="Trang trình bày">
           <a class="screen-link" href="/screen" target="_blank" rel="noopener">Mở màn chiếu trực tiếp</a>
           <a class="screen-link" href="/monitor" target="_blank" rel="noopener">Phân tích Node.js</a>

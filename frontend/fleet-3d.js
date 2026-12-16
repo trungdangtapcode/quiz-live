@@ -2,15 +2,15 @@ import * as THREE from 'three';
 import { createExhaust, createShips } from './fleet-ship.js';
 import { createSpeedStreaks } from './fleet-speed.js';
 import { createWorld, planetRadius, randomUnit } from './fleet-world.js';
-import { advanceFleet } from './race-boost.js';
+import { updateBoosts, followStandings } from './race-boost.js';
 
 const radii = [15.46, 13.79, 12.37, 16.94, 11.37];
-const launchAngles = [1.17, .91, 1.47, 1.81, .66, 2.18, 2.55, .38, 3.45, 5.02];
+const raceLanes = [14.5, 16.94, 12.37, 15.46, 11.37];
 const cruiseRate = .41;
 const baseFov = 45;
 const up = new THREE.Vector3(0, 1, 0);
 const clamp = THREE.MathUtils.clamp;
-const softTurn = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
 const clearanceSteps = [1, .69, .39, 0];
 
 export async function createFleet(canvas, capacity) {
@@ -32,18 +32,10 @@ export async function createFleet(canvas, capacity) {
   scene.add(key, reflected, ambient);
 
   const craft = new THREE.Object3D();
-  const slots = Array.from({ length: capacity }, (_, slot) => {
-    const lane = slot % radii.length;
-    const wave = Math.floor(slot / radii.length);
-    return {
-      radius: radii[lane] + (randomUnit(slot, 1) - .5) * .17,
-      start: launchAngles[wave] + (lane - 2) * .054 + (randomUnit(slot, 2) - .5) * .073,
-      scale: .235 + randomUnit(slot, 4) * .070,
-      speed: cruiseRate * (15 / radii[lane]) ** .45 + (randomUnit(slot, 7) - .5) * .17,
-      rhythm: .32 + randomUnit(slot, 5) * .12,
-      sway: .061 + randomUnit(slot, 6) * .051,
-    };
-  });
+  const slots = Array.from({ length: capacity }, (_, slot) => ({
+    scale: .235 + randomUnit(slot, 4) * .070,
+  }));
+  let front = 1.17;
   const pose = new THREE.Matrix4();
   const forward = new THREE.Vector3();
   const right = new THREE.Vector3();
@@ -62,12 +54,10 @@ export async function createFleet(canvas, capacity) {
   let width = 1;
   let height = 1;
   let distance = 20;
-  let centerX = .20;
+
   let lastTime;
   let flight = 0;
   let cameraFlight = 0;
-  let focusAngle;
-  let focusRadius;
   let focusHeight;
   let yaw = 0;
   let pitch = 0;
@@ -101,15 +91,10 @@ export async function createFleet(canvas, capacity) {
   }
 
   function frameCamera(leader, dt, moving, reducedMotion) {
-    const targetAngle = leader?.angle ?? flight * cruiseRate + slots[0].start;
-    const targetRadius = leader?.radius ?? slots[0].radius;
+    const focusAngle = front;
+    const focusRadius = raceLanes[0];
     const targetHeight = leader?.altitude ?? 0;
-    if (focusAngle === undefined || !moving) focusAngle = targetAngle;
-    // Keep the handoff on the orbit so switching leaders cannot cut the camera through Earth.
-    const maxTurn = dt * (1.05 + (leader?.thrust ?? 0) * .74);
-    focusAngle += clamp(softTurn(focusAngle, targetAngle), -maxTurn, maxTurn);
-    const blend = focusRadius === undefined || !moving ? 1 : 1 - Math.exp(-dt * 5.6);
-    focusRadius = THREE.MathUtils.lerp(focusRadius ?? targetRadius, targetRadius, blend);
+    const blend = focusHeight === undefined || !moving ? 1 : 1 - Math.exp(-dt * 5.6);
     focusHeight = THREE.MathUtils.lerp(focusHeight ?? targetHeight, targetHeight, blend);
     pivot.set(Math.sin(focusAngle) * focusRadius, focusHeight, Math.cos(focusAngle) * focusRadius);
 
@@ -141,13 +126,12 @@ export async function createFleet(canvas, capacity) {
     // Camera space keeps the followed ship inside the composition on narrow projectors too.
     pivotView.copy(pivot).applyMatrix4(camera.matrixWorldInverse);
     const screenScale = .5 / (-pivotView.z * verticalFov);
-    const rawX = centerX + pivotView.x * screenScale * height / width;
-    const rawY = .518 - pivotView.y * screenScale;
-    subjectX = clamp(rawX, .54, .87);
-    subjectY = clamp(rawY, .31, .78);
+    // Frame the front to the right of the lower-left standings and below the HUD.
+    subjectX = (width < 760 ? .66 : .62) + .035 * Math.sin(cameraFlight * .64);
+    subjectY = .46 + .045 * Math.sin(cameraFlight * .85);
     const lensScale = camera.zoom * verticalFov / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    const safeX = subjectX - (rawX - centerX) * lensScale;
-    const safeY = subjectY - (rawY - .518) * lensScale;
+    const safeX = subjectX - pivotView.x * screenScale * height / width * lensScale;
+    const safeY = subjectY + pivotView.y * screenScale * lensScale;
     camera.setViewOffset(width, height, (.5 - safeX) * width, (.5 - safeY) * height, width, height);
     world.sun.set(Math.sin(route) * .24 + Math.cos(route) * .60, .73, Math.cos(route) * .24 - Math.sin(route) * .60).normalize();
     key.position.copy(world.sun).multiplyScalar(32);
@@ -171,7 +155,7 @@ export async function createFleet(canvas, capacity) {
       const aspect = width / height;
       const radiusOnScreen = clamp(.30 + aspect * .21, .45, .70);
       distance = planetRadius / Math.sin(Math.atan(radiusOnScreen * 2 * verticalFov));
-      centerX = Math.max(-.09, .55 - radiusOnScreen / aspect);
+
       const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.35, Math.sqrt(1650000 / (width * height)));
       renderer.setPixelRatio(pixelRatio);
       renderer.setSize(width, height, false);
@@ -194,17 +178,11 @@ export async function createFleet(canvas, capacity) {
       camera.zoom = THREE.MathUtils.lerp(camera.zoom, zoomTarget, 1 - Math.exp(-elapsed * 18));
       flight += dt;
       if (automaticCamera) cameraFlight += dt;
-      for (const ship of fleet) {
-        const slot = ship.flightSlot;
-        const orbit = slots[slot];
-        const cruise = orbit.sway * (Math.sin(flight * orbit.rhythm + slot * .89) - Math.sin(slot * .89));
-        ship.cruiseSpeed = orbit.speed;
-        ship.cruiseAngle = flight * orbit.speed + orbit.start + cruise;
-      }
-      advanceFleet(fleet, time, moving, rate);
+      updateBoosts(fleet, time, moving);
       updateSpeedCue(fleet, elapsed, moving, reducedMotion);
+      front += dt * (cruiseRate + .26 * (fleet[0]?.thrust ?? 0));
+      followStandings(fleet, front, dt, raceLanes);
       for (const ship of fleet) {
-        ship.radius = slots[ship.flightSlot].radius + ship.passing * (reducedMotion ? .42 : .95);
         ship.altitude = .31 * Math.sin(ship.angle * 1.85 + ship.flightSlot * .72) + ship.thrust * .21 + ship.passing * .35;
       }
       frameCamera(fleet[0], dt, moving, reducedMotion);
@@ -223,7 +201,7 @@ export async function createFleet(canvas, capacity) {
         right.crossVectors(dorsal, forward).normalize();
         dorsal.crossVectors(forward, right);
         craft.quaternion.setFromRotationMatrix(pose.makeBasis(right, dorsal, forward));
-        craft.scale.setScalar(scale);
+        craft.scale.setScalar(scale * (index === 0 ? 1.48 : index < 3 ? 1.22 : 1));
         craft.updateMatrix();
         ships.place(index, ship.id, craft);
         exhaust.place(index, ship.id, craft, forward, camera.position, flight, ship.thrust, ship.ignition);

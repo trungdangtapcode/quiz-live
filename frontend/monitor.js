@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 });
 const clock = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium' });
-const phases = { lobby: 'Phòng chờ', question: 'Đang trả lời', reveal: 'Công bố', finished: 'Kết thúc' };
+const phases = { paced: 'Làm bài tự do', lobby: 'Phòng chờ', question: 'Đang trả lời', reveal: 'Công bố', finished: 'Kết thúc' };
 const demo = {
   io: ['Chờ I/O qua HTTP', 'Main thread await một dịch vụ mẫu phản hồi sau khoảng 400 ms. Nó có thể phục vụ request nhẹ trong khoảng chờ.'],
   main: ['CPU trên main thread', 'Callback đồng bộ giữ main thread; kiểm tra thời điểm handler của request nhẹ được chạy.'],
@@ -11,7 +11,25 @@ const spanLabels = { 'main-cpu': 'CPU đồng bộ', 'await-io': 'Chờ I/O', 'a
 let samples = [];
 let runs = [];
 let view = 'live';
-let frozen;
+let archive;
+let start = 0;
+let end = 0;
+let cursor = 0;
+let hover;
+let seconds = 120;
+let customCount;
+let drag;
+const time = new Intl.DateTimeFormat('vi-VN', { timeStyle: 'medium' });
+const metrics = [
+  ['elu', 'Event-loop utilization', '%', '#64e4bc', s => 'Thời gian event loop hoạt động'],
+  ['lagMax', 'Event-loop delay tối đa', ' ms', '#8de4fa', s => `p99 ${value(s.lagP99, ' ms')} · timer 10 ms`],
+  ['p99', 'HTTP p99 phía server', ' ms', '#ffc784', s => `p95 ${value(s.p95, ' ms')} · ${s.latencySamples} mẫu`],
+  ['rps', 'HTTP hoàn tất / giây', '', '#a0beff', s => `${s.errors} lỗi hoặc ngắt · ${s.inFlight} đang xử lý`],
+  ['cpu', 'CPU tiến trình', '%', '#bbabff', s => `Main thread ${value(s.mainCpu, '%')} · chuẩn 1 lõi`],
+  ['rss', 'Bộ nhớ RSS', ' MiB', '#ff99be', s => `Heap JS ${value(s.heap, ' MiB')}`],
+  ['connections', 'Kết nối TCP', '', '#61d1ff', s => `${s.streams} kết nối SSE`],
+  ['online', 'Người chơi trực tuyến', '', '#c3f6a2', s => `${s.players} đã vào phòng · ${phases[s.phase]}`],
+];
 let chosen;
 let selected = 'main';
 let activeLab;
@@ -71,7 +89,12 @@ function login(authorized) {
 
 function setView(mode) {
   view = mode;
-  if (mode === 'replay') frozen = samples.at(-1)?.id;
+  hover = undefined;
+  if (mode === 'replay' && !archive) {
+    archive = samples;
+    cursor = end;
+  }
+  if (mode !== 'replay') archive = undefined;
   if (mode === 'runs') {
     chosen = runs.at(-1)?.id;
     renderPicker();
@@ -93,33 +116,227 @@ function render() {
   else renderRuntime();
 }
 
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+const contiguous = (a, b) => a.pid === b.pid && b.up >= a.up && b.at - a.at < 3000;
+const charts = metrics.map(([field, title, unit, color, describe]) => {
+  const card = el('article', '', 'runtime-card');
+  const readout = el('strong');
+  const detail = el('small');
+  const canvas = el('canvas');
+  canvas.setAttribute('role', 'img');
+  canvas.setAttribute('aria-label', title);
+  card.style.setProperty('--accent', color);
+  card.append(el('span', title), readout, canvas, detail);
+  $('runtime-metrics').append(card);
+  function inspect(event) {
+    const data = archive ?? samples;
+    if (!data.length) return;
+    const box = canvas.getBoundingClientRect();
+    const ratio = clamp((event.clientX - box.left) / box.width, 0, 1);
+    const at = data[start].at + ratio * (data[end].at - data[start].at);
+    let i = start;
+    while (i < end && data[i + 1].at <= at) i++;
+    if (i < end && at - data[i].at > data[i + 1].at - at) i++;
+    if (event.type === 'click') {
+      archive = data;
+      cursor = i;
+      setView('replay');
+    } else if (hover !== i) {
+      hover = i;
+      renderRuntime();
+    }
+  }
+  canvas.onpointermove = inspect;
+  canvas.onclick = inspect;
+  canvas.onpointerleave = () => { hover = undefined; renderRuntime(); };
+  return { field, title, unit, color, canvas, readout, detail, describe };
+});
+
+function spark(canvas, data, field, color, marker) {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!w || !h) return;
+  const dpr = Math.min(devicePixelRatio, 2);
+  if (canvas.width !== Math.round(w*dpr) || canvas.height !== Math.round(h*dpr)) {
+    canvas.width = Math.round(w*dpr);
+    canvas.height = Math.round(h*dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  const full = canvas.id === 'spark';
+  const span = Math.max(1, data.at(-1).at - data[0].at);
+  const x = i => full ? w*i/Math.max(1,data.length-1) : w*(data[i].at-data[0].at)/span;
+  const values = data.map(p => p[field]).filter(Number.isFinite);
+  const low = field === 'rss' && values.length ? Math.max(0,Math.floor(Math.min(...values))-1) : 0;
+  const high = Math.max(low+1, ...values);
+  const y = v => h-4-(h-18)*(v-low)/(high-low);
+  ctx.font = '11px monospace';
+  ctx.fillStyle = '#b2c8da';
+  if (!full) ctx.fillText(values.length ? value(high) : 'Chưa có mẫu', 3, 10);
+  const fill = ctx.createLinearGradient(0, 0, 0, h);
+  fill.addColorStop(0, color+'65');
+  fill.addColorStop(1, color+'06');
+  ctx.lineWidth = 1.65;
+  ctx.strokeStyle = color;
+  for (let i = 0; i < data.length; i++) {
+    if (data[i][field] == null) continue;
+    const first = i;
+    ctx.beginPath();
+    ctx.moveTo(x(i), y(data[i][field]));
+    while (i+1 < data.length && data[i+1][field] != null && contiguous(data[i],data[i+1])) {
+      i++;
+      ctx.lineTo(x(i), y(data[i][field]));
+    }
+    ctx.stroke();
+    if (first === i) {
+      ctx.fillStyle = color;
+      ctx.fillRect(x(i)-2,y(data[i][field])-2,4,4);
+    } else {
+      ctx.lineTo(x(i),h);
+      ctx.lineTo(x(first),h);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+  }
+  if (full) return;
+  if (low > 0) {
+    ctx.fillStyle = '#b2c8da';
+    ctx.fillText(value(low), 3, h-3);
+  }
+  const px = clamp(x(marker), 2, w-2);
+  ctx.fillStyle = '#e0f2ff88';
+  ctx.fillRect(px,0,1,h);
+  if (data[marker][field] != null) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(px,y(data[marker][field]),3,0,2*Math.PI);
+    ctx.fill();
+  }
+}
+
+function applyDuration(data) {
+  start = 0;
+  if (seconds === null) {
+    start = Math.max(0, end - customCount + 1);
+  } else if (seconds) {
+    const cutoff = data[end].at - seconds * 1000;
+    while (start < end && data[start].at <= cutoff) start++;
+
+  }
+}
+const rail = $('overview');
+const presets = [...$('durations').children];
+for (const button of presets) button.onclick = () => {
+  seconds = Number(button.dataset.seconds);
+  const data = archive ?? samples;
+  if (!data.length) return;
+  if (!seconds) end = data.length-1;
+  else if (archive && data[end].at - data[0].at < seconds * 1000) {
+    end = data.findLastIndex(p => p.at < data[0].at + seconds * 1000);
+  }
+  applyDuration(data);
+  cursor = end;
+  renderRuntime();
+};
+
+function moveRange({ part, left, right }, delta) {
+  const last = archive.length-1;
+  const min = Math.min(last, 4);
+  if (part === 'left-grip') start = clamp(left+delta,0,Math.max(0,right-min));
+  else if (part === 'right-grip') end = clamp(right+delta,Math.min(last,left+min),last);
+  else {
+    start = clamp(left+delta,0,last-(right-left));
+    end = start+(right-left);
+  }
+  seconds = null;
+  customCount = end - start + 1;
+  cursor = end;
+  renderRuntime();
+}
+
+rail.onpointerdown = event => {
+  if (event.button !== 0 || drag || samples.length < 2) return;
+  event.preventDefault();
+  if (!archive) setView('replay');
+  const rect = rail.getBoundingClientRect();
+  const step = (archive.length-1)/rect.width;
+  const part = event.target.id;
+  if (part === 'overview') {
+    const delta = Math.round((event.clientX-rect.left)*step - (start+end)/2);
+    moveRange({part,left:start,right:end},delta);
+  }
+  drag = {id:event.pointerId, x:event.clientX, step, part, left:start, right:end};
+  rail.setPointerCapture(event.pointerId);
+};
+rail.onpointermove = event => {
+  if (drag?.id === event.pointerId) moveRange(drag,Math.round((event.clientX-drag.x)*drag.step));
+};
+rail.onlostpointercapture = () => { drag = undefined; };
+rail.onkeydown = event => {
+  if (!['ArrowLeft','ArrowRight'].includes(event.key) || samples.length < 2) return;
+  event.preventDefault();
+  if (!archive) setView('replay');
+  moveRange({part:event.target.id,left:start,right:end}, (event.key === 'ArrowLeft' ? -1 : 1)*(event.shiftKey ? 10 : 1));
+};
+
 function renderRuntime() {
   const recorded = view === 'replay';
-  const savedIndex = samples.findIndex(sample => sample.id === frozen);
-  const position = recorded ? Math.max(0, savedIndex) : samples.length - 1;
-  const sample = samples[position];
+  if (recorded && !archive?.length && samples.length) {
+    archive = samples;
+    end = cursor = samples.length-1;
+    applyDuration(samples);
+  }
+  const data = archive ?? samples;
+  if (!data.length) {
+    $('sample-time').textContent = 'Đang thu mẫu đầu tiên';
+    return;
+  }
+  const last = data.length-1;
+  if (!recorded) {
+    end = cursor = last;
+    applyDuration(data);
+  }
+  const position = clamp(hover ?? cursor, start, end);
+  const sample = data[position];
+  const points = data.slice(start,end+1);
   const slider = $('cursor');
-  $('scrubber').hidden = !recorded || !samples.length;
-  slider.max = Math.max(samples.length - 1, 0);
-  slider.value = Math.max(position, 0);
-  $('sample-time').textContent = sample ? `${recorded ? 'Ghi lúc ' : 'Cập nhật '}${clock.format(sample.at)}` : 'Đang thu mẫu đầu tiên';
-  if (!sample) return;
-  const cards = [
-    ['Event-loop utilization', value(sample.elu, '%'), 'Tỷ lệ thời gian event loop hoạt động'],
-    ['Event-loop delay tối đa', value(sample.lagMax, ' ms'), `p99 ${value(sample.lagP99, ' ms')} · timer 10 ms`],
-    ['HTTP p99 phía server', value(sample.p99, ' ms'), `p95 ${value(sample.p95, ' ms')} · ${sample.latencySamples} mẫu`],
-    ['HTTP hoàn tất / giây', value(sample.rps), `${sample.errors} lỗi hoặc ngắt · ${sample.inFlight} đang xử lý`],
-    ['CPU tiến trình', value(sample.cpu, '%'), `Main thread ${value(sample.mainCpu, '%')} · chuẩn 1 lõi`],
-    ['Bộ nhớ RSS', value(sample.rss, ' MiB'), `Heap JS ${value(sample.heap, ' MiB')}`],
-    ['Kết nối TCP', value(sample.connections), `${sample.streams} kết nối SSE`],
-    ['Người chơi trực tuyến', value(sample.online), `${sample.players} đã vào phòng · ${phases[sample.phase]}`],
-  ];
-  $('runtime-metrics').replaceChildren(...cards.map(([label, readout, help], index) => {
-    const card = el('div', '', `runtime-card${index < 2 ? ' primary' : ''}`);
-    card.append(el('span', label), el('strong', readout), el('small', help));
-    return card;
-  }));
-  const activity = recorded ? sample.lab : activeLab;
+  $('scrubber').hidden = !recorded;
+  slider.min = start;
+  slider.max = end;
+  slider.value = cursor;
+  slider.setAttribute('aria-valuetext', clock.format(data[cursor].at));
+  $('sample-time').textContent = `${recorded || hover !== undefined ? 'Ghi lúc' : 'Cập nhật'} ${clock.format(sample.at)}`;
+  $('window-label').textContent = `${time.format(data[start].at)} — ${time.format(data[end].at)} · ${points.length} mẫu`;
+  $('retained').textContent = `CPU · ${data.length} mẫu đã ghi`;
+  $('oldest').textContent = time.format(data[0].at);
+  $('latest').textContent = time.format(data[last].at);
+  for (const button of presets) button.setAttribute('aria-pressed', String(seconds === Number(button.dataset.seconds)));
+  const left = last ? start/last*100 : 0;
+  const right = last ? end/last*100 : 100;
+  // Keep a grabbable middle even for a narrow interval on a phone.
+  const width = rail.clientWidth;
+  const boxWidth = Math.min(width, Math.max(40, width * (right-left)/100));
+  const boxLeft = clamp(width * (left+right)/200 - boxWidth/2, 0, width-boxWidth);
+  $('selection').style.left = boxLeft+'px';
+  $('selection').style.width = boxWidth+'px';
+  $('left-grip').style.left = boxLeft+'px';
+  $('right-grip').style.left = (boxLeft+boxWidth)+'px';
+  for (const [id,i] of [['selection',start],['left-grip',start],['right-grip',end]]) {
+    $(id).setAttribute('aria-valuemax',last);
+    $(id).setAttribute('aria-valuenow',i);
+    $(id).setAttribute('aria-valuetext',time.format(data[i].at));
+  }
+  spark($('spark'),data,'cpu','#8babcf');
+  for (const chart of charts) {
+    const { field, title, unit, color, canvas, readout, detail } = chart;
+    readout.textContent = value(sample[field],unit);
+    detail.textContent = chart.describe(sample);
+    canvas.setAttribute('aria-label', title+' · '+readout.textContent);
+    spark(canvas,points,field,color,position-start);
+  }
+  const activity = recorded || hover !== undefined ? sample.lab : activeLab;
   const mainStatus = sample.lagMax >= 50 ? 'Trễ lập lịch quan sát được' : 'Đáp ứng theo mẫu hiện tại';
   const overview = [
     ['Tiến trình quiz', `PID ${sample.pid} · Node ${sample.node}`],
@@ -132,10 +349,10 @@ function renderRuntime() {
   ];
   $('thread-status').replaceChildren(...overview.flatMap(([name, content]) => [el('dt', name), el('dd', content)]));
   $('resources').replaceChildren(...Object.entries(sample.resources).map(([kind, count]) => el('span', `${kind} × ${count}`)));
-  drawChart(samples.slice(Math.max(0, position - 119), position + 1));
+  drawChart(points, position-start);
 }
 
-function drawChart(points) {
+function drawChart(points, marker) {
   const canvas = $('history');
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
@@ -166,20 +383,28 @@ function drawChart(points) {
     context.fillStyle = color;
     context.lineWidth = 2;
     context.beginPath();
-    let open = false;
+    let previous;
     for (const point of points) {
-      if (point[field] === null) { open = false; continue; }
+      if (point[field] == null) { previous = undefined; continue; }
       const x = offset + chartWidth * (point.at - points[0].at) / span;
       const y = 8 + chartHeight * (1 - point[field] / maximum);
-      if (open) context.lineTo(x, y);
+      if (previous && contiguous(previous, point)) context.lineTo(x, y);
       else {
         context.fillRect(x - 2, y - 2, 4, 4);
         context.moveTo(x, y);
       }
-      open = true;
+      previous = point;
     }
     context.stroke();
   }
+  const markerX = offset + chartWidth * (points[marker].at - points[0].at) / span;
+  context.fillStyle = '#d4f5ff88';
+  context.fillRect(markerX, 8, 1, chartHeight);
+  context.fillStyle = '#aebed4';
+  context.textAlign = 'left';
+  context.fillText(time.format(points[0].at), offset, height - 4);
+  context.textAlign = 'right';
+  context.fillText(time.format(points.at(-1).at), width - 8, height - 4);
   $('chart-window').textContent = `${points.length} mẫu · ms`;
 }
 
@@ -254,7 +479,7 @@ $('login-form').onsubmit = async event => {
 $('live').onclick = () => setView('live');
 $('replay').onclick = () => setView('replay');
 $('runs-tab').onclick = () => setView('runs');
-$('cursor').oninput = () => { frozen = samples[Number($('cursor').value)]?.id; renderRuntime(); };
+$('cursor').oninput = () => { cursor = Number($('cursor').value); renderRuntime(); };
 $('run-picker').onchange = () => { chosen = Number($('run-picker').value); renderExperiment(); };
 $('run').onclick = async () => {
   running = true;
